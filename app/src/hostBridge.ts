@@ -4,6 +4,7 @@ import { parseAddFiles, type AddFilesPayload } from './upload/addFiles';
 import type { TicketResult } from './upload/transfer';
 import { parseList, type ListPayload } from './list';
 import { parsePayload, type TaskPayload } from './types';
+import { Acceptance, FileLink, PromptAccess, Ticket, ToolError, pick } from './wire';
 
 export const SEND_FAILED = "Couldn't send your answer. Try again, or reply in the chat.";
 export const LIST_FAILED = "Couldn't load your tasks. Try again, or ask in the chat.";
@@ -34,9 +35,8 @@ export function safeHttps(u: unknown): string | null {
 
 /** A short, plain message from an error tool result, or the generic line. */
 function errorLine(r: { structuredContent?: unknown; content?: unknown } | undefined, fallback = SEND_FAILED): string {
-  const sc = r?.structuredContent as { error?: { message?: unknown } } | undefined;
-  const msg = sc && typeof sc === 'object' && sc.error && typeof sc.error === 'object' ? sc.error.message : undefined;
-  if (typeof msg === 'string' && msg.trim()) return msg.trim().slice(0, 300);
+  const msg = pick(ToolError, r?.structuredContent)?.error.message;
+  if (msg?.trim()) return msg.trim().slice(0, 300);
   return fallback;
 }
 
@@ -72,10 +72,9 @@ const modesOf = (ctx: Ctx): string[] | undefined =>
 /** The card's key to the task prompt, from the tool result's `_meta` (widget only, never shown to
  * the model) and never from structuredContent: an https URL ending in /prompt and a token. */
 export function promptAccessOf(result: unknown): { url: string; token: string } | null {
-  const meta = (result as { _meta?: Record<string, unknown> } | undefined)?._meta;
-  const a = meta && typeof meta === 'object' ? (meta['frontier/prompt'] as { url?: unknown; token?: unknown } | undefined) : undefined;
+  const a = pick(PromptAccess, result)?._meta['frontier/prompt'];
   const url = safeHttps(a?.url);
-  if (!url || !/\/prompt$/.test(new URL(url).pathname) || typeof a?.token !== 'string' || !a.token || a.token.length > 4000) return null;
+  if (!a || !url || !/\/prompt$/.test(new URL(url).pathname)) return null;
   return { url, token: a.token };
 }
 function withPromptAccess(p: TaskPayload | null, result: unknown): TaskPayload | null {
@@ -83,9 +82,8 @@ function withPromptAccess(p: TaskPayload | null, result: unknown): TaskPayload |
 }
 
 /** The error code a failed tool result carries (`structuredContent.error.code`), if any. */
-function errorCode(r: unknown): string | undefined {
-  const code = (r as { structuredContent?: { error?: { code?: unknown } } } | undefined)?.structuredContent?.error?.code;
-  return typeof code === 'string' ? code : undefined;
+function errorCode(r: { structuredContent?: unknown } | undefined): string | undefined {
+  return pick(ToolError, r?.structuredContent)?.error.code;
 }
 
 export function createHostBridge(
@@ -284,7 +282,7 @@ export function createHostBridge(
         return { kind: 'failed', message: UPLOAD_FAILED };
       }
       if (!r || r.isError) return { kind: 'failed', message: errorLine(r, UPLOAD_FAILED) };
-      const url = safeHttps((r.structuredContent as { ticket_url?: unknown } | undefined)?.ticket_url);
+      const url = safeHttps(pick(Ticket, r.structuredContent)?.ticket_url);
       return url ? { kind: 'ok', url } : { kind: 'failed', message: UPLOAD_FAILED };
     },
     async sendMessage(text): Promise<boolean> {
@@ -333,13 +331,12 @@ export function createHostBridge(
         return { kind: 'failed', message: DELETE_FAILED };
       }
       // Deleted elsewhere already (another device or a second click): the task is gone either way.
-      const code = (r?.structuredContent as { error?: { code?: unknown } } | undefined)?.error?.code;
-      if (r?.isError && code === 'task_not_found') return { kind: 'deleted' };
+      if (r?.isError && errorCode(r) === 'task_not_found') return { kind: 'deleted' };
       if (!r || r.isError) return { kind: 'failed', message: errorLine(r, DELETE_FAILED) };
-      const sc = r.structuredContent as { accepted?: unknown; reason?: unknown } | undefined;
+      const sc = pick(Acceptance, r.structuredContent);
       if (sc?.accepted === true) return { kind: 'deleted' };
       if (sc?.accepted === false) {
-        const reason = typeof sc.reason === 'string' && sc.reason.trim() ? sc.reason.trim().slice(0, 300) : DELETE_FAILED;
+        const reason = sc.reason?.trim() ? sc.reason.trim().slice(0, 300) : DELETE_FAILED;
         return { kind: 'refused', reason };
       }
       return { kind: 'failed', message: DELETE_FAILED };
@@ -356,10 +353,10 @@ export function createHostBridge(
       }
       if (r && r.isError && errorCode(r) === 'task_not_found') return { kind: 'failed', message: errorLine(r, LINK_FAILED), gone: true };
       if (!r || r.isError) return { kind: 'failed', message: errorLine(r, LINK_FAILED) };
-      const sc = r.structuredContent as { url?: unknown; name?: unknown } | undefined;
+      const sc = pick(FileLink, r.structuredContent);
       const url = safeHttps(sc?.url);
       if (!url) return { kind: 'failed', message: LINK_FAILED };
-      const name = typeof sc?.name === 'string' && sc.name.trim() ? sc.name.trim().slice(0, 300) : 'download';
+      const name = sc?.name?.trim() ? sc.name.trim().slice(0, 300) : 'download';
       return { kind: 'ok', url, name };
     },
     async openLink(url): Promise<boolean> {
@@ -411,9 +408,9 @@ export function createHostBridge(
       }
       if (!r || r.isError) return { kind: 'failed', message: errorLine(r) };
       const payload = parsePayload(r.structuredContent);
-      const sc = r.structuredContent as { accepted?: unknown; reason?: unknown } | undefined;
+      const sc = pick(Acceptance, r.structuredContent);
       if (sc?.accepted === false) {
-        const reason = typeof sc.reason === 'string' && sc.reason.trim() ? sc.reason.trim().slice(0, 300) : SEND_FAILED;
+        const reason = sc.reason?.trim() ? sc.reason.trim().slice(0, 300) : SEND_FAILED;
         return { kind: 'refused', reason, payload };
       }
       if (sc?.accepted === true) return { kind: 'accepted', payload };

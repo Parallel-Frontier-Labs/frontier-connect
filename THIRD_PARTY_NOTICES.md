@@ -25,6 +25,28 @@ The full license text is in [LICENSES/OFL-1.1.txt](LICENSES/OFL-1.1.txt). Every 
 `dist/task-card.html` carries the same text in a comment next to the embedded fonts. The fonts are
 used unmodified (the latin subsets published by @fontsource) and are not sold on their own.
 
+## Libraries bundled into the card file
+
+The card's script in `dist/task-card.html` opens with a notice banner naming every library below with
+its copyright line, followed by the MIT text ([LICENSES/MIT.txt](LICENSES/MIT.txt)). The bundle is
+minified, and zod modules the card never uses are replaced with stubs. The build checks this list against
+what it bundles.
+
+- preact 10.26.10, MIT. Copyright (c) 2015-present Jason Miller
+- zod 4.6.7, MIT. Copyright (c) 2025 Colin McDonnell
+- valibot 1.5.0, MIT. Copyright (c) Fabian Hiller
+- pkce-challenge 5.0.1, MIT. Copyright (c) 2019 (its license names no holder; its author is crouchcd)
+- @modelcontextprotocol/ext-apps 2.0.3, @modelcontextprotocol/client 2.3.1 and
+  @modelcontextprotocol/core 2.3.1: the MCP project's license file, mid-transition: Apache-2.0 for new
+  and relicensed contributions, MIT for contributions not yet relicensed, CC-BY-4.0 for documentation
+  other than specifications. Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.
+  The file is served beside the card, unmodified, as `dist/static/MCP-LICENSE.<hash>.txt`, and the
+  banner points at it.
+- Inlined in @modelcontextprotocol/client's build:
+  - content-type 1.0.5, MIT. Copyright (c) 2015 Douglas Christopher Wilson
+  - @cfworker/json-schema 4.1.1, MIT. Copyright (c) Jeremy Danyow (named as its author; the package
+    ships no license file)
+
 ## File viewers (loaded on demand, not part of the card file)
 
 The spreadsheet, PDF and Word viewers are built as separate hashed files in `dist/static/`

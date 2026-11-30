@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -123,6 +123,9 @@ const COMPONENTS = {
     ['xmlbuilder', '10.0.0', 'MIT', 'Copyright (c) 2013 Ozgur Ozcitak'],
   ],
 };
+// The MCP SDK's license file (MIT and Apache-2.0 texts with its transition note) is 12 KB: it is served
+// beside the card, unmodified, the way the font license is, and the card's banner points at it.
+const MCP_LICENSE_FILE = emitStatic('MCP-LICENSE', 'txt', readFileSync(join(root, 'node_modules/@modelcontextprotocol/client/LICENSE')));
 // License texts, each written once per file that needs it. The MIT and BSD files hold the
 // permission text; the copyright lines are the ones listed above them.
 const LICENSE_TEXT = {
@@ -131,6 +134,8 @@ const LICENSE_TEXT = {
   'BSD-3-Clause': () => readFileSync(join(root, 'LICENSES/ieee754-BSD-3-Clause.txt'), 'utf8'),
   'OpenJPEG-BSD-2-Clause': () => readFileSync(join(root, 'LICENSES/OpenJPEG-BSD-2-Clause.txt'), 'utf8'),
   Zlib: () => readFileSync(join(root, 'LICENSES/Zlib.txt'), 'utf8'),
+  'MCP-transition': () =>
+    `The MCP SDK's license file (its MIT and Apache-2.0 texts and its transition note) is served beside this card, unmodified: ${STATIC}/${MCP_LICENSE_FILE}`,
   'Apache-2.0': (name) => readFileSync(join(root, 'node_modules', name === 'sheet' ? 'xlsx' : 'pdfjs-dist', 'LICENSE'), 'utf8'),
 };
 // The Word viewer's component list must match the module header of mammoth's browser build.
@@ -142,13 +147,59 @@ const LICENSE_TEXT = {
     throw new Error(`COMPONENTS.docx is out of date with mammoth.browser.js.\nheader: ${header.join(', ')}\nlisted: ${listed.join(', ')}`);
   }
 }
-function viewerBanner(name) {
-  const parts = COMPONENTS[name];
-  const ids = [...new Set(parts.flatMap(([, , lic]) => lic.match(/Apache-2\.0|OpenJPEG-BSD-2-Clause|BSD-2-Clause|BSD-3-Clause|Zlib|MIT/g)))];
+/** A /*! banner naming every component in `parts` with its license and copyright line, then the
+ *  license texts once. `name` picks the Apache-2.0 text (a viewer's own LICENSE file). */
+function licenseBanner(parts, name, intro = 'Third-party components bundled in this file, unmodified:') {
+  const ids = [...new Set(parts.flatMap(([, , lic]) => lic.match(/MCP-transition|Apache-2\.0|OpenJPEG-BSD-2-Clause|BSD-2-Clause|BSD-3-Clause|Zlib|MIT/g)))];
   const head = parts.map(([n, v, lic, c]) => `${n}${v ? ` ${v}` : ''}\nLicense: ${lic}\n${c}`).join('\n\n');
   const texts = ids.map((id) => `----- ${id} -----\n${LICENSE_TEXT[id](name).trim()}`).join('\n\n');
-  const body = `Third-party components bundled in this file, unmodified:\n\n${head}\n\n${texts}`;
+  const body = `${intro}\n\n${head}\n\n${texts}`;
   return `/*!\n${body.replaceAll('*/', '* /')}\n*/`;
+}
+const viewerBanner = (name) => licenseBanner(COMPONENTS[name], name);
+
+// Every third-party package bundled into the card itself, whose notice must travel with every copy. The
+// list is checked against esbuild's metafile after the build: a package bundled but not listed (or listed
+// but no longer bundled) fails the build. 'nested' marks a library another package's build inlines.
+// Top-level versions are the installed ones, and each copyright line must still be in the package's own
+// license file (`check` overrides the text looked for).
+const pkgDir = (n) => join(root, 'node_modules', n);
+const installed = (n) => JSON.parse(readFileSync(join(pkgDir(n), 'package.json'), 'utf8')).version;
+const licenseFile = (n) => readFileSync(join(pkgDir(n), readdirSync(pkgDir(n)).find((f) => /^licen[cs]e/i.test(f))), 'utf8');
+// The MCP SDK packages share one license file, mid-transition: new and relicensed contributions are Apache-2.0,
+// contributions not yet relicensed stay MIT, documentation other than specifications is CC-BY-4.0. (No literal "Apache-2.0" in the label:
+// licenseBanner would then inline a 12 KB Apache text the file beside the card already carries.)
+const MCP = 'MCP-transition (Apache License 2.0 for new and relicensed contributions, MIT for those not yet relicensed, CC-BY-4.0 for documentation other than specifications; the full file is served beside this card)';
+const MCP_COPYRIGHT = 'Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.';
+const CARD_INTRO = 'Third-party components bundled in this file. The build minifies them and replaces zod modules the card '
+  + 'never uses (non-English locales, the JIT schema compiler, JSON Schema conversion, a user-agent probe) with stubs:';
+const CARD_COMPONENTS = [
+  ['preact', installed('preact'), 'MIT', 'Copyright (c) 2015-present Jason Miller'],
+  ['zod', installed('zod'), 'MIT', 'Copyright (c) 2025 Colin McDonnell'],
+  ['valibot', installed('valibot'), 'MIT', 'Copyright (c) Fabian Hiller'],
+  ['pkce-challenge', installed('pkce-challenge'), 'MIT',
+    'Copyright (c) 2019 (the package license names no holder; its author is crouchcd)', { check: 'Copyright (c) 2019' }],
+  ['@modelcontextprotocol/ext-apps', installed('@modelcontextprotocol/ext-apps'), MCP, MCP_COPYRIGHT],
+  ['@modelcontextprotocol/client', installed('@modelcontextprotocol/client'), MCP, MCP_COPYRIGHT],
+  ['@modelcontextprotocol/core', installed('@modelcontextprotocol/core'), MCP, MCP_COPYRIGHT],
+  ['content-type (inlined in @modelcontextprotocol/client)', '1.0.5', 'MIT', 'Copyright (c) 2015 Douglas Christopher Wilson',
+    { nested: '/content-type@1.0.5/' }],
+  ['@cfworker/json-schema (inlined in @modelcontextprotocol/client)', '4.1.1', 'MIT',
+    'Copyright (c) Jeremy Danyow (named as its author; the package ships no license file)', { nested: '/@cfworker+json-schema@4.1.1/' }],
+];
+{
+  const clientDist = readdirSync(join(pkgDir('@modelcontextprotocol/client'), 'dist'))
+    .filter((f) => f.endsWith('.mjs')).map((f) => readFileSync(join(pkgDir('@modelcontextprotocol/client'), 'dist', f), 'utf8')).join('\n');
+  const mcpLicense = licenseFile('@modelcontextprotocol/client');
+  for (const [n, , lic, copyright, opt = {}] of CARD_COMPONENTS) {
+    if (opt.nested) {
+      if (!clientDist.includes(opt.nested)) throw new Error(`CARD_COMPONENTS: ${n} is no longer inlined at that version`);
+      continue;
+    }
+    const text = licenseFile(n);
+    if (!text.includes(opt.check ?? copyright)) throw new Error(`CARD_COMPONENTS: the copyright line for ${n} no longer matches its license file`);
+    if (lic === MCP && text !== mcpLicense) throw new Error(`CARD_COMPONENTS: ${n}'s license file differs from the client's`);
+  }
 }
 for (const name of VIEWERS) {
   const r = await build({ ...common, entryPoints: [`app/viewers/${name}.ts`], format: 'iife', target: 'es2022',
@@ -164,11 +215,23 @@ const js = await build({
   target: 'es2022',
   jsx: 'automatic',
   jsxImportSource: 'preact',
+  // Not "unmodified": the card's bundle is minified and trimZod stubs out some zod modules.
+  banner: { js: licenseBanner(CARD_COMPONENTS, 'card', CARD_INTRO) },
+  metafile: true,
   define: {
     'process.env.NODE_ENV': '"production"',
     __VIEWER_FILES__: JSON.stringify(Object.fromEntries(VIEWERS.map((n) => [n, manifest[`viewer-${n}`]]))),
   },
 });
+{
+  const bundled = new Set(Object.entries(Object.values(js.metafile.outputs)[0].inputs)
+    .filter(([, i]) => i.bytesInOutput > 0)
+    .map(([path]) => [...path.matchAll(/node_modules\/((?:@[^/]+\/)?[^/]+)/g)].at(-1)?.[1])
+    .filter(Boolean));
+  const listed = new Set(CARD_COMPONENTS.filter((c) => !c[4]?.nested).map((c) => c[0]));
+  const diff = [...bundled].filter((n) => !listed.has(n)).concat([...listed].filter((n) => !bundled.has(n)));
+  if (diff.length) throw new Error(`CARD_COMPONENTS is out of date with the card bundle: ${diff.join(', ')}`);
+}
 const jsText = js.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const cssText = (fontCss + css.outputFiles[0].text).replace(/<\/style/gi, '<\\/style');
 const html = readFileSync(join(root, 'app/index.html'), 'utf8')

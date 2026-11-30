@@ -48,6 +48,46 @@ describe('single-file build', () => {
     expect(css).not.toMatch(/url\((?!__FRONTIER_STATIC__\/)/);
   });
 
+  // MIT: every copy carries the copyright line and the permission notice; Apache-2.0: recipients get a copy of
+  // the license. Minifying drops the libraries' own headers, so the card's script opens with a /*! banner
+  // naming every bundled library (build.mjs checks the list against the bundle), with the MIT text; the MCP
+  // SDK's 12 KB license file is served beside the card, unmodified, and the banner points at it.
+  it('opens the card script with the notice of every bundled library, and serves the MCP license beside it', () => {
+    const html = readFileSync('dist/task-card.html', 'utf8');
+    const js = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
+    expect(js.startsWith('/*!')).toBe(true);
+    const banner = js.slice(0, js.indexOf('*/'));
+    // The card's bundle is minified and partly stubbed, so its banner must not call it unmodified.
+    expect(banner.split('\n')[1]).toMatch(/^Third-party components bundled in this file\. The build minifies them/);
+    expect(banner).toContain('Apache License 2.0 for new and relicensed contributions, MIT for those not yet relicensed');
+    expect(banner).toContain('CC-BY-4.0 for documentation other than specifications');
+    const version = (n: string) => (JSON.parse(readFileSync(`node_modules/${n}/package.json`, 'utf8')) as { version: string }).version;
+    const mcp = 'Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.';
+    const top: [string, string][] = [
+      ['preact', 'Copyright (c) 2015-present Jason Miller'],
+      ['zod', 'Copyright (c) 2025 Colin McDonnell'],
+      ['valibot', 'Copyright (c) Fabian Hiller'],
+      ['pkce-challenge', 'Copyright (c) 2019'],
+      ['@modelcontextprotocol/ext-apps', mcp],
+      ['@modelcontextprotocol/client', mcp],
+      ['@modelcontextprotocol/core', mcp],
+    ];
+    const notices = readFileSync('THIRD_PARTY_NOTICES.md', 'utf8');
+    for (const [n, copyright] of top) {
+      expect(banner).toMatch(new RegExp(`${n.replace(/[/.]/g, '\\$&')} ${version(n).replace(/\./g, '\\.')}\nLicense: [^\n]+\n${copyright.replace(/[().]/g, '\\$&')}`));
+      // A version bump must update THIRD_PARTY_NOTICES.md too.
+      expect(notices, n).toContain(`${n} ${version(n)}`);
+    }
+    expect(banner).toContain('content-type (inlined in @modelcontextprotocol/client) 1.0.5\nLicense: MIT\nCopyright (c) 2015 Douglas Christopher Wilson');
+    expect(banner).toContain('@cfworker/json-schema (inlined in @modelcontextprotocol/client) 4.1.1\nLicense: MIT\nCopyright (c) Jeremy Danyow');
+    expect(banner).toContain(readFileSync('LICENSES/MIT.txt', 'utf8').trim());
+    const manifest = JSON.parse(readFileSync('dist/static/manifest.json', 'utf8')) as Record<string, string>;
+    expect(manifest['MCP-LICENSE']).toMatch(/^MCP-LICENSE\.[0-9a-f]{12}\.txt$/);
+    expect(readFileSync(`dist/static/${manifest['MCP-LICENSE']}`, 'utf8')).toBe(readFileSync('node_modules/@modelcontextprotocol/client/LICENSE', 'utf8'));
+    expect(banner).toContain(`__FRONTIER_STATIC__/${manifest['MCP-LICENSE']}`);
+    expect(banner).not.toContain('TERMS AND CONDITIONS FOR USE'); // the Apache text is beside the card, not in it
+  });
+
   // Any new runtime URL (a new dependency, a hard-coded endpoint) must be reviewed and added here.
   it('contains only the known library URL constants', () => {
     const html = readFileSync('dist/task-card.html', 'utf8');

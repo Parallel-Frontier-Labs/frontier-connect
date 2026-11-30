@@ -1,4 +1,5 @@
 import type { PromptOutcome } from './bridge';
+import { PromptBody, pick } from './wire';
 
 /** The prompt route, if `url` is one: https, path ending in /prompt. */
 export function promptUrl(url: string): string | null {
@@ -23,8 +24,8 @@ export async function fetchPrompt(
     const r = await fetchImpl(url, { headers: { Authorization: `Bearer ${view.token}` }, credentials: 'omit', cache: 'no-store' });
     if (r.status === 404) return { kind: 'gone' };
     if (!r.ok) return { kind: 'failed' };
-    const body = (await r.json()) as { prompt?: unknown; truncated?: unknown } | null;
-    if (typeof body?.prompt !== 'string') return { kind: 'failed' };
+    const body = pick(PromptBody, await r.json());
+    if (!body) return { kind: 'failed' };
     return { kind: 'ok', prompt: body.prompt.slice(0, 20_000), truncated: body.truncated === true };
   } catch {
     return { kind: 'failed' };
