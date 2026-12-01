@@ -49,16 +49,25 @@ unsure, continue. In a new chat where the user refers to earlier work, find that
    `upload_id` from the card's message (or, with the plugin, the `task_id` the upload returned;
    the card needs no file names), and any playbook skills as `playbook/skill`. Set `may_ask` to true if the user is around to answer questions.
 3. **Keep the task card visible.** It updates live.
-4. **Follow.** Call `frontier_wait_task` with the returned cursor. Tell the user about notable
-   updates: a new step, a question, files ready, done.
+4. **Follow.** Call `frontier_wait_task` with the returned cursor, then do what its result says.
+   If it says the task card will tell you when the task finishes, tell the user Frontier is
+   working on it and end your turn: the card posts a message in the chat when the task finishes
+   or needs files. Otherwise keep calling `frontier_wait_task` with the new cursor until the task
+   is done or waits for the user, and tell the user about notable updates: a new step, a
+   question, files ready, done. You cannot come back on your own, so never promise to post the
+   results later unless the wait result said the card will tell you.
 5. **Questions and forms.** The user can answer right in the task card. Call `frontier_answer`
    only when the user has clearly told you what to choose, with the `ask_id` from the task and
    their answer. Otherwise ask the user. Never fill in a form the user should own: the card lets
    them answer it. If the result says `accepted: false`, relay its one-line reason. When Frontier
    asks for a file, the user adds it in the card, which then posts a message; continue the task
    with `frontier_continue_task`.
-6. **Steering.** If the user wants to change a running task (skip a section, change focus), call
-   `frontier_steer` with their words. Do not start a new task for it.
+6. **Steering.** If the user wants to change a running task (skip a section, change focus, a
+   custom prompt, or finish early), call `frontier_steer` with their message in `instruction`,
+   exactly as they typed it. To finish early, also set `action`: `hurry`, `ship_partial` (ship
+   what it has now) or `stop_after_step`. If the result is an error or not accepted, tell the user
+   their direction did not reach Frontier; never say it was passed on. Do not start a new task
+   for it.
 7. **Done.** Point the user to the deliverables by name. Without the plugin, the user can download
    them from the task card (each file, or the folder as a .zip).
 

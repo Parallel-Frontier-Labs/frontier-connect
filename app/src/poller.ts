@@ -1,4 +1,4 @@
-import type { Bridge } from './bridge';
+import type { Bridge, CardInfo } from './bridge';
 import { merge } from './state';
 import { parsePayload, TERMINAL, type TaskPayload } from './types';
 
@@ -11,6 +11,8 @@ export interface PollerOptions {
   onUpdate: (p: TaskPayload) => void;
   /** The transport changed: 'bridge' when the host blocks the card's own requests. */
   onMode?: (m: 'direct' | 'bridge') => void;
+  /** The card's heartbeat on every read (PFL-100): can it post into the chat, and on which host. */
+  card?: (cur: TaskPayload) => CardInfo | undefined;
 }
 
 const REFRESH_WINDOW_MS = 120_000;
@@ -42,6 +44,7 @@ export class Poller {
   private clearTimer: (h: unknown) => void;
   private onUpdate: (p: TaskPayload) => void;
   private onMode?: (m: 'direct' | 'bridge') => void;
+  private card?: (cur: TaskPayload) => CardInfo | undefined;
 
   constructor(o: PollerOptions) {
     this.bridge = o.bridge;
@@ -51,6 +54,7 @@ export class Poller {
     this.clearTimer = o.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
     this.onUpdate = o.onUpdate;
     this.onMode = o.onMode;
+    this.card = o.card;
   }
 
   start(raw: TaskPayload): void {
@@ -162,7 +166,8 @@ export class Poller {
     if (!cur) return false;
     const before = cur.view?.token;
     try {
-      const p = parsePayload(await this.bridge.getTask(cur.task_id, cur.cursor));
+      const c = this.card?.(cur);
+      const p = parsePayload(await (c ? this.bridge.getTask(cur.task_id, cur.cursor, c) : this.bridge.getTask(cur.task_id, cur.cursor)));
       if (gen !== this.gen) return false;
       if (!p) return false;
       this.accept(p);
@@ -177,7 +182,11 @@ export class Poller {
     if (!cur?.view) return 'failed';
     let res: Response;
     try {
-      res = await this.fetchImpl(`${cur.view.url}?after=${cur.cursor}`, {
+      const c = this.card?.(cur);
+      const beat = c
+        ? `&post=${c.post ? 'true' : 'false'}${c.host ? `&host=${encodeURIComponent(c.host)}` : ''}${c.post && c.turn ? `&turn=${c.turn}` : ''}`
+        : '';
+      res = await this.fetchImpl(`${cur.view.url}?after=${cur.cursor}${beat}`, {
         headers: { Authorization: `Bearer ${cur.view.token}` },
       });
     } catch {

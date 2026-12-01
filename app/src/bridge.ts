@@ -1,4 +1,5 @@
 import type { ListPayload, ListStatus, Source } from './list';
+import type { NoticeClaim, NoticeKind, NoticeReport } from './notice';
 import type { TaskPayload } from './types';
 import type { AddFilesPayload } from './upload/addFiles';
 import type { TicketResult } from './upload/transfer';
@@ -34,11 +35,17 @@ export interface HostInfo {
   container?: { width?: number; height?: number; maxWidth?: number; maxHeight?: number };
 }
 
+/** The card's heartbeat (PFL-100): can it post into the chat, and on which host. */
+/** The card's heartbeat on its reads (PFL-100). `turn`: the task turn this card would notify for,
+ *  sent only with post=true (a card notifies for its own turn only). */
+export interface CardInfo { post: boolean; host?: string; turn?: number }
+
 export interface Bridge {
   /** Every tool result the host shows this card for (start_task, get_task, wait_task). */
   onPayload(cb: (p: TaskPayload) => void): void;
-  /** frontier_get_task through the host (runs under the user's OAuth grant). */
-  getTask(taskId: string, after: number): Promise<TaskPayload | null>;
+  /** frontier_get_task through the host (runs under the user's OAuth grant). `card` is the card's
+   * heartbeat (PFL-100), sent on the card's own reads only. */
+  getTask(taskId: string, after: number, card?: CardInfo): Promise<TaskPayload | null>;
   theme(): 'light' | 'dark';
   /** The tool the host called to show this card, when the host says (picks the loading skeleton). */
   toolName?(): string | undefined;
@@ -95,6 +102,12 @@ export interface Bridge {
   uploadTicket?(taskId: string, instruction?: string): Promise<TicketResult>;
   /** Post `text` into the chat as the user (MCP Apps `ui/message`). False when the host cannot. */
   sendMessage?(text: string): Promise<boolean>;
+  /** Whether the host lets the card post into the chat, and its name (PFL-100): the heartbeat on
+   * the card's reads, so the model learns the card will wake it when the task finishes. */
+  cardInfo?(): CardInfo;
+  /** frontier_claim_notice (app-only): may this card post the one message that wakes the model for
+   * this turn and kind? Null on any failure (the card then posts nothing). */
+  claimNotice?(taskId: string, turn: number, kind: NoticeKind, cardId: string, report?: NoticeReport): Promise<NoticeClaim | null>;
   /** One frontier_get_task to learn whether a finished card's task still exists: 'deleted' only for
    * task_not_found, 'unknown' for any other failure (the card then changes nothing). */
   checkTask?(taskId: string): Promise<'ok' | 'deleted' | 'unknown'>;

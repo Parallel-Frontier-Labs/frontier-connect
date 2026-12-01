@@ -1,6 +1,25 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+/** `s` as a literal inside a RegExp: every metacharacter escaped, the backslash included. */
+const escapeRegExp = (s: string) => s.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&');
+
+/** The text of the build's one inline `<tag>` element, found by plain string search (no HTML regex):
+ * from the first opening tag to the first closing tag after it (where an HTML parser ends the element
+ * too; the bundle's own code may mention the tag, so only the markup around the block is checked),
+ * with no other such element before or after it. */
+function inlineBlock(html: string, tag: 'script' | 'style'): string {
+  const open = `<${tag}>`;
+  const close = `</${tag}>`;
+  const at = html.indexOf(open);
+  expect(at).toBeGreaterThanOrEqual(0);
+  const end = html.indexOf(close, at + open.length);
+  expect(end).toBeGreaterThan(at);
+  expect(html.slice(0, at).toLowerCase()).not.toContain(`<${tag}`);
+  expect(html.slice(end + close.length).toLowerCase()).not.toContain(`<${tag}`);
+  return html.slice(at + open.length, end);
+}
+
 describe('single-file build', () => {
   it('produces one self-contained HTML file within the size budget', () => {
     const f = 'dist/task-card.html';
@@ -30,8 +49,8 @@ describe('single-file build', () => {
     expect(html).toContain('data-static="__FRONTIER_STATIC__"');
     const manifest = JSON.parse(readFileSync('dist/static/manifest.json', 'utf8')) as Record<string, string>;
     for (const [name, w] of [['public-sans-400', 400], ['public-sans-600', 600], ['public-sans-700', 700]] as const) {
-      expect(manifest[name]).toMatch(new RegExp(`^${name}\\.[0-9a-f]{12}\\.woff2$`));
-      expect(html).toMatch(new RegExp(`font-family:'Public Sans';font-style:normal;font-weight:${w};[^}]*url\\(__FRONTIER_STATIC__/${manifest[name]!.replace(/\./g, '\\.')}\\)`));
+      expect(manifest[name]).toMatch(new RegExp(`^${escapeRegExp(name)}\\.[0-9a-f]{12}\\.woff2$`));
+      expect(html).toMatch(new RegExp(`font-family:'Public Sans';font-style:normal;font-weight:${w};[^}]*url\\(__FRONTIER_STATIC__/${escapeRegExp(manifest[name]!)}\\)`));
       expect(statSync(`dist/static/${manifest[name]}`).size).toBeGreaterThan(1000);
     }
     expect(manifest['ibm-plex-mono-400']).toMatch(/^ibm-plex-mono-400\.[0-9a-f]{12}\.woff2$/);
@@ -44,7 +63,7 @@ describe('single-file build', () => {
     expect(html).toContain('PERMISSION & CONDITIONS');
     expect(html).toContain('Copyright 2015 The Public Sans Project Authors');
     expect(html).toContain('Copyright 2017 IBM Corp.');
-    const css = /<style>([\s\S]*?)<\/style>/.exec(html)![1]!;
+    const css = inlineBlock(html, 'style');
     expect(css).not.toMatch(/url\((?!__FRONTIER_STATIC__\/)/);
   });
 
@@ -54,7 +73,7 @@ describe('single-file build', () => {
   // SDK's 12 KB license file is served beside the card, unmodified, and the banner points at it.
   it('opens the card script with the notice of every bundled library, and serves the MCP license beside it', () => {
     const html = readFileSync('dist/task-card.html', 'utf8');
-    const js = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
+    const js = inlineBlock(html, 'script');
     expect(js.startsWith('/*!')).toBe(true);
     const banner = js.slice(0, js.indexOf('*/'));
     // The card's bundle is minified and partly stubbed, so its banner must not call it unmodified.
@@ -74,7 +93,13 @@ describe('single-file build', () => {
     ];
     const notices = readFileSync('THIRD_PARTY_NOTICES.md', 'utf8');
     for (const [n, copyright] of top) {
-      expect(banner).toMatch(new RegExp(`${n.replace(/[/.]/g, '\\$&')} ${version(n).replace(/\./g, '\\.')}\nLicense: [^\n]+\n${copyright.replace(/[().]/g, '\\$&')}`));
+      // Plain string checks: the name and version line, a License line, then the copyright line.
+      const head = `${n} ${version(n)}\nLicense: `;
+      const at = banner.indexOf(head);
+      expect(at, n).toBeGreaterThanOrEqual(0);
+      const licenseEnd = banner.indexOf('\n', at + head.length);
+      expect(licenseEnd, n).toBeGreaterThan(at + head.length);
+      expect(banner.startsWith(copyright, licenseEnd + 1), n).toBe(true);
       // A version bump must update THIRD_PARTY_NOTICES.md too.
       expect(notices, n).toContain(`${n} ${version(n)}`);
     }
@@ -119,7 +144,7 @@ describe('single-file build', () => {
     const html = readFileSync('dist/task-card.html', 'utf8');
     const manifest = JSON.parse(readFileSync('dist/static/manifest.json', 'utf8')) as Record<string, string>;
     for (const n of ['sheet', 'pdf', 'docx']) {
-      expect(manifest[`viewer-${n}`]).toMatch(new RegExp(`^viewer-${n}\\.[0-9a-f]{12}\\.js$`));
+      expect(manifest[`viewer-${n}`]).toMatch(new RegExp(`^viewer-${escapeRegExp(n)}\\.[0-9a-f]{12}\\.js$`));
     }
     expect(html).not.toContain('__frontierViewers=');
     // The card loads the viewers by these hashed names (__VIEWER_FILES__), so each is in the card.

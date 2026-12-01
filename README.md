@@ -81,9 +81,17 @@ can find and use them by name.
 | `frontier_list_tasks` | Lists your own recent tasks in the card: filter by dates, status and app, open one, load more. |
 | `frontier_stop_task` | Stops a running task. |
 | `frontier_answer` | Sends the user's answer to a task's question or form. The task card uses it too. |
-| `frontier_steer` | Gives a running task new guidance from the user. |
+| `frontier_steer` | Gives a running task new direction from the user, or asks it to finish early. |
 | `frontier_delete_task` | Used only by the card, when you click Delete and confirm. Hidden from the assistant. |
 | `frontier_file_link` | Used only by the card's download buttons (one file, or the folder as a .zip): a short-lived link the chat app opens in your browser. Hidden from the assistant. |
+| `frontier_claim_notice` | Used only by the card, before it tells the assistant a task finished (below). Hidden from the assistant. |
+
+When a task finishes, fails or needs files after the assistant has stopped waiting on it, the card
+posts one short message into the chat, as you (for example: "Frontier task ... has finished.
+Please check it, tell me the result and bring back any files."), so the assistant picks up the
+results. The message is fixed wording plus the task id: nothing the task wrote goes in it. It
+posts at most one such message per follow-up, only from the card of the current follow-up, only in
+chat apps that let the card post, and never while the assistant is still waiting on the task.
 
 Deleting a task is something only you do, in the card: open the task list, choose Delete on a
 task and confirm. The assistant cannot delete tasks.

@@ -48,7 +48,8 @@ describe('createHostBridge', () => {
     const r = await createHostBridge(app).getTask('t', 4);
     expect(app.callServerTool).toHaveBeenCalledWith({
       name: 'frontier_get_task',
-      arguments: { task_id: 't', after: 4 },
+      // every card read says it is the card's, so it never cancels the card's notice
+      arguments: { task_id: 't', after: 4, card_post: false },
     });
     expect(r).toMatchObject(payload);
   });
@@ -192,6 +193,32 @@ describe('createHostBridge', () => {
     const none = createHostBridge(fake({ getHostCapabilities: vi.fn(() => ({})) }));
     await new Promise((r) => setTimeout(r, 0));
     expect(none.canCallTools()).toBe(false);
+  });
+
+  it('cardInfo offers to post only with text messages and serverTools (PFL-100 review)', async () => {
+    const make = (caps: Record<string, unknown>) =>
+      createHostBridge(fake({ getHostCapabilities: vi.fn(() => caps), sendMessage: vi.fn() }));
+    const both = make({ message: { text: {} }, serverTools: {} });
+    const noTools = make({ message: { text: {} } });
+    const noMessage = make({ serverTools: {} });
+    const noText = make({ message: { image: {} }, serverTools: {} });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(both.cardInfo?.().post).toBe(true);
+    expect(noTools.cardInfo?.().post).toBe(false);
+    expect(noMessage.cardInfo?.().post).toBe(false);
+    expect(noText.cardInfo?.().post).toBe(false);
+  });
+
+  it('a card read that can notify names its turn; one that cannot names none', async () => {
+    const app = fake();
+    app.callServerTool.mockResolvedValue({ structuredContent: payload });
+    const b = createHostBridge(app);
+    await b.getTask('t', 4, { post: true, turn: 2 });
+    await b.getTask('t', 4, { post: false, turn: 2 });
+    expect(app.callServerTool.mock.calls.map((c) => c[0].arguments)).toEqual([
+      { task_id: 't', after: 4, card_post: true, card_turn: 2 },
+      { task_id: 't', after: 4, card_post: false },
+    ]);
   });
 
   it('answer calls frontier_answer and maps accepted, refused and errors', async () => {

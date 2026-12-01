@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "frontier_start_task",
-      "description": "Start a NEW Frontier task: hand Frontier a whole piece of work (research, analysis, a report or other documents, or work on the user's files such as PDFs, spreadsheets, statements or folders). After frontier_add_files or frontier_request_upload, pass the upload_id. Use it for the chat's first Frontier task or when the user asks for separate, new work. If this chat already has a Frontier task, use frontier_continue_task instead — even if unsure. Put the user's message in `instruction` exactly as they typed it, character for character: add nothing, summarize nothing, correct nothing (not \"Review the Q1 brokerage statement.\", and not your own spec of the work). Background from earlier in the chat goes in `assistant_notes`, a few lines at most. Data you gathered for the task goes in as files (frontier_request_upload first), described in `assistant_notes`; `context` only if you cannot upload.",
+      "description": "Start a NEW Frontier task: hand Frontier a whole piece of work (research, analysis, a report or other documents, or work on the user's files such as PDFs, spreadsheets, statements or folders). After frontier_add_files or frontier_request_upload, pass the upload_id. Files or a folder the user attached or connected to this chat must be uploaded first (Frontier cannot see them otherwise): this is step 3 of frontier_request_upload, so never start without its upload_id then. Use it for the chat's first Frontier task or when the user asks for separate, new work. If this chat already has a Frontier task, use frontier_continue_task instead — even if unsure. Put the user's message in `instruction` exactly as they typed it, character for character: add nothing, summarize nothing, correct nothing (not \"Review the Q1 brokerage statement.\", and not your own spec of the work). Background from earlier in the chat goes in `assistant_notes`, a few lines at most. Data you gathered for the task goes in as files (frontier_request_upload first), described in `assistant_notes`; `context` only if you cannot upload.",
       "inputSchema": {
         "properties": {
           "instruction": {
@@ -71,7 +71,7 @@
               }
             ],
             "default": null,
-            "description": "Names of files already uploaded for this task. Not needed after frontier_add_files or a ticket upload.",
+            "description": "Optional: every file uploaded to this task is staged without being named. A name here must have arrived, or the start is refused.",
             "title": "Files"
           },
           "context": {
@@ -166,7 +166,7 @@
               }
             ],
             "default": null,
-            "description": "Names of new files uploaded to this task with frontier_request_upload. Not needed after frontier_add_files or a ticket upload.",
+            "description": "Optional: every file uploaded to this task is staged without being named. A name here must have arrived, or the follow-up is refused.",
             "title": "Files"
           },
           "may_ask": {
@@ -191,7 +191,7 @@
     },
     {
       "name": "frontier_list_tasks",
-      "description": "List the user's own Frontier tasks from the last `days` days (any source), newest first, 10 at a time, with their status and where they were started. Filter by status or source; pass next_cursor to see more (up to 50).",
+      "description": "List the user's own Frontier tasks from the last `days` days (any source), newest first, 10 at a time, with their status and where they were started. Filter by status or source; pass next_cursor to see more (up to 50). Call it once: when the default week is empty it already returns the last 90 days.",
       "inputSchema": {
         "properties": {
           "days": {
@@ -254,7 +254,7 @@
           "cursor": {
             "anyOf": [
               {
-                "maxLength": 1000,
+                "maxLength": 2000,
                 "type": "string"
               },
               {
@@ -264,6 +264,21 @@
             "default": null,
             "description": "next_cursor from the previous page.",
             "title": "Cursor"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only tasks whose title contains this text (case-insensitive).",
+            "title": "Query"
           }
         },
         "title": "frontier_list_tasksArguments",
@@ -277,7 +292,7 @@
     },
     {
       "name": "frontier_add_files",
-      "description": "Let the user pick local files or a folder for Frontier in the Frontier card. Use it when the user wants Frontier to work on their files and the Frontier plugin is not installed, or its helper could not reach Frontier. Pass the user's message exactly as they typed it as `instruction` (and the chat's task_id to add files to it). Then wait: do not upload files yourself. When the user has sent them, the card posts a message with the upload_id; then call frontier_start_task with that upload_id (or frontier_continue_task for the chat's existing task; if that tool isn't loaded yet, look it up by that exact name). If the card says it cannot upload here, fall back to frontier_request_upload with `files` (exact sizes).",
+      "description": "Let the user pick local files or a folder for Frontier in the Frontier card. Use it when the user wants Frontier to work on their files and the Frontier plugin is not installed, or its helper could not reach Frontier. Pass the user's message exactly as they typed it as `instruction` (and the chat's task_id to add files to it). Then wait: do not upload files yourself. When the user has sent them, the card posts a message with the upload_id; then call frontier_start_task with that upload_id (or frontier_continue_task for the chat's existing task; if that tool isn't loaded yet, look it up by that exact name). If that message does not come, or the user says the files are in, call frontier_get_task with the task_id: it lists the files that arrived. If the card says it cannot upload here, fall back to frontier_request_upload with `files` (exact sizes). Not for files already attached to this chat: send those yourself.",
       "inputSchema": {
         "properties": {
           "instruction": {
@@ -424,7 +439,7 @@
     },
     {
       "name": "frontier_request_upload",
-      "description": "Get Frontier the files a task works on. Two kinds:\n- The user's own files or folders. With the Frontier plugin: call WITHOUT `files`, pass the user's message exactly as they typed it as `instruction`, then run the helper `stage --ticket <ticket_url> --root <folder>`; it uploads the folder (skipped files are listed in folder-index.md). Without the plugin, or when the helper cannot reach Frontier, prefer frontier_add_files: the user picks the files in the Frontier card.\n- Files you made for the task (data gathered from the user's other apps, exports, notes). Write each as its own file with a clear name. With the plugin, put them in one folder and stage it as above. Otherwise pass `files` (up to 50, exact sizes in bytes, optional folder `path`) and PUT each file's bytes to its put_url with the given headers.\nThen call frontier_start_task with upload_id set to the returned task_id (or, for the chat's existing task, pass its task_id here and call frontier_continue_task), and say in `assistant_notes` what each file you made is.",
+      "description": "Step 1 of sending the user's files to Frontier: files they attached to this chat, folders they connected, or files you made for the task. With the Frontier plugin, call it WITHOUT `files` and with the user's message exactly as they typed it as `instruction`. It reserves an upload id (`task_id`) and returns a `ticket_url` valid for 10 minutes. Step 2: run the Frontier helper once: `stage --ticket <ticket_url>`, with `--root <folder>` for each connected folder (several only if `stage --help` lists `--add`; with an older helper use `--root <their shared parent>` with the folder names after it) and `--add <file>` for each attached file. Frontier keeps the folder files the request needs and always keeps attached and named files. Step 3: call frontier_start_task with `upload_id` set to this `task_id`. Never start a task that needs these files before step 2 finished. If the ticket expired, call this again with the same `task_id`. For the chat's existing task (Frontier asked for files, or the user attached more), pass its `task_id`, stage the new files, then call frontier_continue_task. Files you made for the task (data gathered from the user's other apps, exports, notes): Write each as its own file with a clear name; with the plugin, put them in one folder and stage it as above. Without the plugin, pass `files` (up to 50, exact sizes in bytes, optional folder `path`; not folder-index.md or context.md at the top, which Frontier writes itself; a name the task holds as another file of another size is refused: use another name; a task holds at most 1000 files and 2 GiB of inputs in all) and PUT each file's bytes to its put_url with the given headers, or use frontier_add_files so the user picks the files in the Frontier card. Then say in `assistant_notes` what each file you made is. To check what arrived before the start, call frontier_get_task with the upload id.",
       "inputSchema": {
         "properties": {
           "files": {
@@ -561,7 +576,7 @@
     },
     {
       "name": "frontier_steer",
-      "description": "Give a running Frontier task new guidance from the user (e.g. skip a section, change focus).",
+      "description": "Give a running Frontier task new direction from the user: change focus, skip or add something, a custom prompt, or finish early. Put the user's message in `instruction` exactly as they typed it. When the user wants it to finish early, also set `action`: hurry (be quick and finish as soon as possible), ship_partial (ship what it has now) or stop_after_step (stop after the current step). If the result is not accepted, tell the user the direction did not reach Frontier; never say it was passed on.",
       "inputSchema": {
         "properties": {
           "task_id": {
@@ -571,17 +586,35 @@
             "title": "Task Id",
             "type": "string"
           },
-          "text": {
-            "description": "The user's new direction, in their words.",
-            "maxLength": 2000,
+          "instruction": {
+            "description": "The user's new direction, exactly as they typed it, up to 20,000 characters.",
+            "maxLength": 20000,
             "minLength": 1,
-            "title": "Text",
+            "title": "Instruction",
             "type": "string"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hurry",
+                  "ship_partial",
+                  "stop_after_step"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only when the user wants the task to finish early: hurry, ship_partial or stop_after_step.",
+            "title": "Action"
           }
         },
         "required": [
           "task_id",
-          "text"
+          "instruction"
         ],
         "title": "frontier_steerArguments",
         "type": "object"

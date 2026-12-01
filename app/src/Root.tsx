@@ -5,6 +5,7 @@ import { Generations, type Guarded, type Tag } from './generation';
 import { createHostBridge, LINK_FAILED, LIST_FAILED, systemTheme } from './hostBridge';
 import { appendPage, type ListPayload } from './list';
 import { BrowserFeed, postControl, postInput, sendHostReport, type FrameSource } from './browserFeed';
+import { Notifier, newCardId } from './notice';
 import type { BrowserApi, Transport } from './view/BrowserPreview';
 import { Poller } from './poller';
 import { Card, DISPLAY_MODE_WAIT_MS, type AnswerApi } from './view/Card';
@@ -147,8 +148,8 @@ export function Root({ makeBridge = () => createHostBridge(), fonts = null }: {
     // the card moved on is reported as nothing new.
     const guardedBridge: Bridge = {
       ...bridge,
-      getTask: async (id, after) => {
-        const r = await gens.runInView(() => bridge.getTask(id, after), pollTag.current);
+      getTask: async (id, after, card) => {
+        const r = await gens.runInView(() => bridge.getTask(id, after, card), pollTag.current);
         return r.stale ? null : r.value;
       },
     };
@@ -165,10 +166,30 @@ export function Root({ makeBridge = () => createHostBridge(), fonts = null }: {
       reported.current = true;
       void sendHostReport(view, bridge.hostInfo());
     };
+    // PFL-100: the card's own task and turn (its tool result's). Only for those does it post the one
+    // message that wakes the model when the task finishes or needs files; older cards stay quiet.
+    let own: { task: string; turn: number } | null = null;
+    const cardId = newCardId(); // this card's claims; a reload is a new card (the lease covers it)
+    const notifier = new Notifier({
+      claim: (id, turn, kind) => bridge.claimNotice?.(id, turn, kind, cardId) ?? Promise.resolve(null),
+      post: (text) => bridge.sendMessage?.(text) ?? Promise.resolve(false),
+      report: (id, turn, kind, how) => bridge.claimNotice?.(id, turn, kind, cardId, how) ?? Promise.resolve(null),
+    });
+    // The heartbeat on each read: post=true only from the card that would post, i.e. one showing
+    // its own task at its own turn, on a host that lets it, whose posts have not failed. Every other
+    // read still says it is the card's (post=false), never the model's (PFL-100 review).
+    const canNotify = (cur: TaskPayload): boolean =>
+      !!own && cur.task_id === own.task && (cur.turn ?? 1) === own.turn && !notifier.broken
+      && !!bridge.cardInfo?.().post;
     const p = new Poller({
       onMode: (m) => setTransport(m === 'direct' ? 'direct' : p.everDirect ? 'reconnecting' : 'blocked'),
       bridge: guardedBridge,
       fetchImpl: guardedFetch,
+      card: (cur) => {
+        const info = bridge.cardInfo?.();
+        const post = canNotify(cur);
+        return { ...(info?.host ? { host: info.host } : {}), post, ...(post && own ? { turn: own.turn } : {}) };
+      },
       onUpdate: (next) => {
         // Only a navigation ends a poll session; a list query (a search beside the pane) does not.
         if (pollTag.current.view !== gens.view) return;
@@ -181,6 +202,9 @@ export function Root({ makeBridge = () => createHostBridge(), fonts = null }: {
         taskRef.current = next.task_id;
         setPayload(next);
         report();
+        if (canNotify(next)) {
+          void notifier.see(next);
+        }
       },
     });
     poller.current = p;
@@ -193,6 +217,7 @@ export function Root({ makeBridge = () => createHostBridge(), fonts = null }: {
         return;
       }
       setMode({ kind: 'task', fromList: false });
+      own = { task: next.task_id, turn: next.turn ?? 1 };
       startPoll(next);
     });
     bridge.onList((next) => {
@@ -235,7 +260,10 @@ export function Root({ makeBridge = () => createHostBridge(), fonts = null }: {
     });
     setTheme(bridge.theme());
     frame();
-    return () => p.stop();
+    return () => {
+      p.stop();
+      notifier.stop();
+    };
   }, []);
 
   useEffect(() => {

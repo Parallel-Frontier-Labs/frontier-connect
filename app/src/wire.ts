@@ -36,6 +36,13 @@ export const PromptAccess = v.looseObject({
   }),
 });
 
+/** frontier_claim_notice (PFL-100): may the card post the message that wakes the model, and what. */
+export const NoticeClaim = v.looseObject({
+  post: v.boolean(),
+  text: v.fallback(v.optional(v.pipe(v.string(), v.maxLength(1000))), undefined),
+  retry_s: v.fallback(v.optional(v.number()), undefined),
+});
+
 /** `value` checked against `schema`, or null for any other shape. */
 export function pick<S extends v.GenericSchema>(schema: S, value: unknown): v.InferOutput<S> | null {
   const r = v.safeParse(schema, value);

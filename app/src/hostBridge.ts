@@ -4,7 +4,7 @@ import { parseAddFiles, type AddFilesPayload } from './upload/addFiles';
 import type { TicketResult } from './upload/transfer';
 import { parseList, type ListPayload } from './list';
 import { parsePayload, type TaskPayload } from './types';
-import { Acceptance, FileLink, PromptAccess, Ticket, ToolError, pick } from './wire';
+import { Acceptance, FileLink, NoticeClaim, PromptAccess, Ticket, ToolError, pick } from './wire';
 
 export const SEND_FAILED = "Couldn't send your answer. Try again, or reply in the chat.";
 export const LIST_FAILED = "Couldn't load your tasks. Try again, or ask in the chat.";
@@ -182,10 +182,17 @@ export function createHostBridge(
       listeners.push(cb);
       if (latest) cb(latest);
     },
-    async getTask(taskId, after) {
+    async getTask(taskId, after, card) {
+      // Every read the card makes says so (card_post), so the server never takes it for the
+      // model's own read (which would cancel the card's notice; PFL-100 review).
+      const beat = {
+        card_post: card?.post ?? false,
+        ...(card?.host ? { card_host: card.host } : {}),
+        ...(card?.post && card.turn ? { card_turn: card.turn } : {}),
+      };
       const r = await app.callServerTool({
         name: 'frontier_get_task',
-        arguments: { task_id: taskId, after },
+        arguments: { task_id: taskId, after, ...beat },
       });
       return r?.isError ? null : withPromptAccess(parsePayload(r?.structuredContent), r);
     },
@@ -308,6 +315,34 @@ export function createHostBridge(
         return false;
       }
     },
+    cardInfo() {
+      let v: { name?: unknown } | undefined;
+      try {
+        v = app.getHostVersion?.() as typeof v;
+      } catch {
+        v = undefined;
+      }
+      const host = cap64(v?.name);
+      return {
+        // Posting needs: the host's `message` (ui/message) accepting text content blocks (what the
+        // card sends), and `serverTools` (the claim is a server tool call). A card that cannot claim
+        // or post must never promise the model it will.
+        post: ready && !!app.getHostCapabilities?.()?.message?.text && !!app.getHostCapabilities?.()?.serverTools
+          && typeof app.sendMessage === 'function',
+        ...(host ? { host } : {}),
+      };
+    },
+    async claimNotice(taskId, turn, kind, cardId, report) {
+      try {
+        const r = await app.callServerTool({
+          name: 'frontier_claim_notice',
+          arguments: { task_id: taskId, turn, kind, card_id: cardId, ...(report ? { report } : {}) },
+        });
+        return r?.isError ? null : pick(NoticeClaim, r?.structuredContent);
+      } catch {
+        return null;
+      }
+    },
     async listTasks(q): Promise<ListOutcome> {
       const args: Record<string, unknown> = { days: q.days };
       if (q.status) args.status = q.status;
@@ -381,7 +416,7 @@ export function createHostBridge(
     },
     async checkTask(taskId): Promise<'ok' | 'deleted' | 'unknown'> {
       try {
-        const r = await app.callServerTool({ name: 'frontier_get_task', arguments: { task_id: taskId, after: 0 } });
+        const r = await app.callServerTool({ name: 'frontier_get_task', arguments: { task_id: taskId, after: 0, card_post: false } });
         if (r?.isError) return errorCode(r) === 'task_not_found' ? 'deleted' : 'unknown';
         return r ? 'ok' : 'unknown';
       } catch {
