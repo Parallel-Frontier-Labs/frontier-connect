@@ -88,7 +88,10 @@ describe('running with a plan', () => {
     getByText('About 6 min left');
     expect(container.querySelectorAll('.fc-seg').length).toBe(5);
     expect(container.querySelectorAll('.fc-seg-done').length).toBe(2);
-    expect(container.querySelectorAll('.fc-seg-in_progress .fc-seg-run').length).toBe(1);
+    // no sliding runner: the current segment is still; the title carries the one spinner
+    expect(container.querySelectorAll('.fc-seg-in_progress').length).toBe(1);
+    expect(container.querySelector('.fc-seg-run, .fc-runner')).toBeNull();
+    expect(container.querySelector('.fc-title .fc-tspin')!.getAttribute('aria-label')).toBe('Working');
     const cur = container.querySelector('[aria-current="step"]')!;
     expect(cur.textContent).toContain('Step 3');
     expect(cur.textContent).toContain('Reading pages 31-52…');
@@ -141,7 +144,8 @@ describe('running without a plan', () => {
     expect(container.querySelector('.fc-nowtitle')!.textContent).toBe('Writing the summary');
     getByText('Drafting the executive summary…');
     getByText('About 2 min left');
-    expect(container.querySelector('.fc-track .fc-runner')).not.toBeNull();
+    expect(container.querySelector('.fc-track, .fc-runner')).toBeNull();  // the title's spinner only
+    expect(container.querySelector('.fc-title .fc-tspin')).not.toBeNull();
     getByText('Done so far');
     getByText(/all 52 pages/);
     const ev = Array.from(container.querySelectorAll('.fc-ev')).map((e) => e.textContent);

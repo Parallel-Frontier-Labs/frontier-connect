@@ -34,9 +34,7 @@ function Segments({ plan }: { plan: PlanStep[] }) {
   return (
     <div class={plan.length > 6 ? 'fc-segs fc-segs-dense' : 'fc-segs'} aria-hidden="true">
       {plan.map((s, i) => (
-        <div key={i} class={`fc-seg fc-seg-${s.status}`}>
-          {s.status === 'in_progress' ? <div class="fc-seg-run" /> : null}
-        </div>
+        <div key={i} class={`fc-seg fc-seg-${s.status}`} />
       ))}
     </div>
   );

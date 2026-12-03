@@ -4,7 +4,8 @@ import type { ComponentChildren } from 'preact';
  * A deliberately small markdown renderer for task summaries. It builds Preact nodes and never
  * touches innerHTML, so nothing in the text can become markup. Supported: paragraphs, `#`-`###`
  * headings (styled block text, not h1-h3, so they never compete with the card title), **bold**,
- * *italic* / _italic_, `code`, `-` `*` `+` bullets and `1.` numbered lists. A link renders as its
+ * *italic* / _italic_, `code`, `-` `*` `+` bullets, `1.` numbered lists and pipe tables (a header row,
+ * a `---` delimiter row, then body rows; cells are inline text). A link renders as its
  * text only; images, HTML tags and every other construct render as literal text. Unbalanced
  * markers stay literal.
  */
@@ -95,12 +96,46 @@ export function renderInline(src: string, depth = 0): ComponentChildren[] {
 type Block =
   | { t: 'h'; level: 1 | 2 | 3; text: string }
   | { t: 'p'; text: string }
-  | { t: 'ul' | 'ol'; items: string[] };
+  | { t: 'ul' | 'ol'; items: string[] }
+  | { t: 'table'; head: string[]; align: Align[]; rows: string[][] };
+
+type Align = 'left' | 'center' | 'right' | undefined;
+const MAX_COLS = 12;
+const MAX_ROWS = 200;
 
 // No lazy quantifier before optional trailers (that backtracks cubically); the closing # run is stripped in code.
 const HEADING = /^(#{1,3})[ \t]+(.*)$/;
 const BULLET = /^\s*[-*+]\s+(.*)$/;
 const NUMBER = /^\s*\d{1,9}[.)]\s+(.*)$/;
+const DELIM_CELL = /^:?-{3,}:?$/;
+
+/** A table row's cells: outer pipes dropped, split on pipes that are not escaped (`\|`). */
+function cells(line: string): string[] {
+  let t = line.trim();
+  if (t.startsWith('|')) t = t.slice(1);
+  if (t.endsWith('|') && !t.endsWith('\\|')) t = t.slice(0, -1);
+  const out: string[] = [];
+  let cur = '';
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '\\' && t[i + 1] === '|') {
+      cur += '|';
+      i++;
+    } else if (t[i] === '|') {
+      out.push(cur.trim());
+      cur = '';
+    } else cur += t[i];
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+/** The delimiter row's alignments, or null when `line` is not one with `n` cells. */
+function delimiter(line: string, n: number): Align[] | null {
+  if (!line.includes('-')) return null;
+  const cs = cells(line);
+  if (cs.length !== n || !cs.every((c) => DELIM_CELL.test(c))) return null;
+  return cs.map((c) => (c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : c.startsWith(':') ? 'left' : undefined));
+}
 
 /** Drop a closing run of `#` (and the spaces around it) from a heading, in linear time. */
 function stripClosing(text: string): string {
@@ -120,10 +155,33 @@ export function parseBlocks(text: string): Block[] {
     if (para.length) blocks.push({ t: 'p', text: para.join('\n') });
     para = [];
   };
-  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li]!;
     if (!line.trim()) {
       endPara();
       continue;
+    }
+    // A pipe table: a header row with a pipe, then a delimiter row with as many cells.
+    if (line.includes('|') && li + 1 < lines.length) {
+      const head = cells(line);
+      const align = head.length <= MAX_COLS ? delimiter(lines[li + 1]!, head.length) : null;
+      if (align) {
+        endPara();
+        const rows: string[][] = [];
+        li += 2;
+        while (li < lines.length && lines[li]!.trim() && lines[li]!.includes('|')) {
+          if (rows.length < MAX_ROWS) {
+            const r = cells(lines[li]!).slice(0, head.length);
+            while (r.length < head.length) r.push('');
+            rows.push(r);
+          }
+          li++;
+        }
+        li--;
+        blocks.push({ t: 'table', head, align, rows });
+        continue;
+      }
     }
     const h = HEADING.exec(line);
     if (h) {
@@ -161,6 +219,21 @@ export function Markdown({ text }: { text: string }) {
       {blocks.map((b, i) => {
         if (b.t === 'h') return <p key={i} class={`fc-md-h fc-md-h${b.level}`}>{renderInline(b.text)}</p>;
         if (b.t === 'p') return <p key={i} class="fc-md-p">{renderInline(b.text)}</p>;
+        if (b.t === 'table')
+          return (
+            <div key={i} class="fc-md-table">
+              <table>
+                <thead>
+                  <tr>{b.head.map((c, j) => <th key={j} style={b.align[j] ? { textAlign: b.align[j] } : undefined}>{renderInline(c)}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {b.rows.map((r, k) => (
+                    <tr key={k}>{r.map((c, j) => <td key={j} style={b.align[j] ? { textAlign: b.align[j] } : undefined}>{renderInline(c)}</td>)}</tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
         const items = b.items.map((it, j) => <li key={j}>{renderInline(it)}</li>);
         return b.t === 'ul' ? <ul key={i}>{items}</ul> : <ol key={i}>{items}</ol>;
       })}

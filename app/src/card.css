@@ -130,6 +130,8 @@ button:disabled { cursor: default; }
 .fc-pill { flex: none; display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; padding: 4px 11px 4px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--pill-bg); color: var(--fg); }
 .fc-pill-waiting_for_answer, .fc-pill-waiting_for_you { background: var(--warn-bg); color: var(--warn-ink); }
 .fc-pill-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn-dot); }
+/* the running card's one moving thing: a small spinner after the title */
+.fc-tspin { display: inline-block; width: 12px; height: 12px; margin-left: 8px; vertical-align: -1px; border: 1.5px solid var(--line); border-top-color: var(--muted); border-radius: 50%; animation: fc-spin 0.8s linear infinite; }
 .fc-pill-done { background: var(--ok-bg); color: var(--ok-ink); gap: 6px; }
 .fc-pill-stopped { background: var(--stop-bg); color: var(--stop-ink); }
 .fc-pill-error { background: var(--bad-bg); color: var(--bad-ink); }
@@ -157,9 +159,9 @@ button:disabled { cursor: default; }
 .fc-segs-dense { gap: 3px; }
 .fc-seg { flex: 1; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
 .fc-seg-done { background: var(--ok); }
-.fc-seg-in_progress { position: relative; }
-/* No progress is known within a step: a short runner slides inside the current segment. */
-.fc-seg-run { position: absolute; top: 0; left: 0; width: 35%; height: 4px; border-radius: 2px; background: var(--fg); animation: fc-run 1.8s ease-in-out infinite; }
+/* The current step: a still half-tone fill. The only motion on a running card is the title's
+   spinner (owner 2026-12-02: a sliding runner was distracting). */
+.fc-seg-in_progress { background: color-mix(in srgb, var(--fg) 35%, var(--track)); }
 .fc-timeline { padding: 18px 20px 6px; }
 .fc-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
 .fc-step { display: flex; gap: 12px; }
@@ -183,9 +185,6 @@ button:disabled { cursor: default; }
 .fc-nowtitle { font-size: 15px; font-weight: 600; line-height: 20px; }
 .fc-nowrow .fc-live { font-size: 13.5px; }
 .fc-nowrow .fc-meter-eta { line-height: 20px; }
-.fc-track { position: relative; height: 3px; border-radius: 2px; background: var(--track); overflow: hidden; }
-.fc-runner { position: absolute; top: 0; left: 0; width: 28%; height: 3px; border-radius: 2px; background: var(--fg); animation: fc-run 2.2s ease-in-out infinite; }
-@keyframes fc-run { 0% { transform: translateX(-100%); } 100% { transform: translateX(360%); } }
 .fc-group { display: flex; flex-direction: column; gap: 8px; }
 .fc-donelist, .fc-events { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .fc-donelist li { display: flex; align-items: flex-start; gap: 10px; font-size: 13.5px; line-height: 18px; }
@@ -305,6 +304,11 @@ button:disabled { cursor: default; }
 .fc-md-h1 { font-size: 15px; }
 .fc-md-h2 { font-size: 14px; }
 .fc-md-h3 { font-size: 13px; color: var(--muted); }
+.fc-md-table { overflow-x: auto; }
+.fc-md-table table { border-collapse: collapse; font-size: 12.5px; line-height: 18px; }
+.fc-md-table th, .fc-md-table td { padding: 4px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.fc-md-table th { font-weight: 600; color: var(--fg); white-space: nowrap; }
+.fc-md-table td { font-variant-numeric: tabular-nums; }
 .fc-md code { font-family: var(--mono); font-size: 12.5px; background: var(--chip); border-radius: 4px; padding: 1px 4px; }
 
 /* Delivered files */
@@ -462,10 +466,8 @@ button:disabled { cursor: default; }
   .fc-dlall { width: 100%; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .fc-halo, .fc-runner, .fc-seg-run, .fc-dlspin { animation: none; }
-  .fc-seg-run { width: 100%; opacity: 0.5; }
+  .fc-halo, .fc-dlspin, .fc-tspin { animation: none; }
   .fc-halo { opacity: 0.5; }
-  .fc-runner { width: 100%; opacity: 0.35; }
 }
 
 /* Parallel Frontier Tasks (list) */
