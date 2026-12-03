@@ -43,6 +43,31 @@ export const NoticeClaim = v.looseObject({
   retry_s: v.fallback(v.optional(v.number()), undefined),
 });
 
+/** One notes entry the server keeps for a client dossier (frontier_page_notes). */
+export const NoteEntry = v.object({
+  kind: v.pipe(v.string(), v.maxLength(32)),
+  key: v.pipe(v.string(), v.maxLength(200)),
+  value: v.union([v.pipe(v.string(), v.maxLength(4096)), v.boolean()]),
+  updated_at: v.pipe(v.string(), v.maxLength(64)),
+});
+
+/** frontier_page_notes (living dossier phase 4): an HTTP-shaped answer the card hands the page. */
+export const PageNotes = v.looseObject({
+  code: v.pipe(v.number(), v.integer(), v.minValue(100), v.maxValue(599)),
+  version: v.fallback(v.optional(v.number()), undefined),
+  entries: v.fallback(v.optional(v.pipe(v.array(NoteEntry), v.maxLength(1000))), undefined),
+  build_current: v.fallback(v.optional(v.boolean()), undefined),
+  revision: loose,
+  retry_after: loose,
+  /** The Firm review flags page's explicit save, as written into the firm's settings. Only these
+   * three fields, each checked, reach the page; anything else the server adds stays here. */
+  firm: v.fallback(v.optional(v.object({
+    saved: v.fallback(v.optional(v.pipe(v.array(v.string()), v.maxLength(400))), undefined),
+    refused: v.fallback(v.optional(v.record(v.string(), v.string())), undefined),
+    error: v.fallback(v.optional(v.string()), undefined),
+  })), undefined),
+});
+
 /** `value` checked against `schema`, or null for any other shape. */
 export function pick<S extends v.GenericSchema>(schema: S, value: unknown): v.InferOutput<S> | null {
   const r = v.safeParse(schema, value);

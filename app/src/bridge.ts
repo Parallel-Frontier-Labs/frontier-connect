@@ -26,6 +26,19 @@ export type PromptOutcome = { kind: 'ok'; prompt: string; truncated: boolean } |
 export type DownloadOutcome = { kind: 'opened' } | { kind: 'link'; url: string; name: string } | { kind: 'failed'; message: string };
 export type DeleteOutcome = { kind: 'deleted' } | { kind: 'refused'; reason: string } | { kind: 'failed'; message: string };
 
+/** A change the dossier page saves (its notes engine's op): a set with a value, or an unset. */
+export interface NoteOp { op: 'set' | 'unset'; kind: string; key: string; value?: string | boolean }
+/** What the page asks the card to read or save (living dossier phase 4). `bid`: its build id. */
+export interface NotesRequest { method: 'GET' | 'PATCH'; bid: string; batch?: string; ops?: NoteOp[] }
+/** The server's answer, shaped as the page's own fetch would see it; `revision` names the page
+ *  file's archived copy (a new one means a newer pass). status 0: no answer. */
+export interface NotesReply {
+  status: number;
+  json: { version: number; entries: unknown[]; build_current: boolean; firm?: { saved?: string[]; refused?: Record<string, string>; error?: string } } | null;
+  after: string | null;
+  revision: string | null;
+}
+
 /** What the card tells the server about the host (no user data): see Bridge.hostInfo. */
 export interface HostInfo {
   host?: { name?: string; version?: string };
@@ -74,6 +87,9 @@ export interface Bridge {
   /** frontier_file_link (app-only): a presigned link for one delivered file (`path`, as the card
    * shows it) or the zipped folder (`path` null). Only ever called from the user's click. */
   fileLink(taskId: string, path: string | null): Promise<LinkOutcome>;
+  /** frontier_page_notes (app-only, living dossier phase 4): read or save the notes of the client
+   * dossier the card previews at `path`, for the page, which has no network of its own. */
+  pageNotes?(taskId: string, path: string, req: NotesRequest): Promise<NotesReply>;
   /** Ask the host to open `url` in the user's browser (MCP Apps `ui/open-link`). False when the
    * host has no link support or declined: the card then shows the link itself. */
   openLink(url: string): Promise<boolean>;
