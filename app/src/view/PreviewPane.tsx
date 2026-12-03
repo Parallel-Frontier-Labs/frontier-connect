@@ -6,6 +6,8 @@ import type { FileBytes } from '../preview/fetchFile';
 import { framedHtml, FRAME_SANDBOX } from '../preview/frame';
 import { HTML_FRAME, kindOf } from '../preview/kind';
 import { hrefName, readFrameMessage, resolveSibling, safeName, type FrameMessage } from '../preview/frameMessage';
+import { isDossier, isReload, rateGate, readNotesMessage } from '../preview/notes';
+import type { NotesReply, NotesRequest } from '../bridge';
 import type { loadViewer } from '../preview/loader';
 import { DownloadNote, useDownloads, type DownloadApi } from './downloads';
 import { DownloadIcon } from './icons';
@@ -17,6 +19,8 @@ export interface PreviewApi {
   openLink(url: string): Promise<boolean>;
   /** The host's ui/download-file for bytes the card holds: true when the host accepted. */
   saveBytes(name: string, mime: string, base64: string): Promise<boolean>;
+  /** A client dossier's notes, read or saved for the page (frontier_page_notes); absent: no saving. */
+  notes?(path: string, req: NotesRequest): Promise<NotesReply>;
 }
 
 export const PAGE_DOWNLOAD_UNAVAILABLE = "This page's download isn't available here.";
@@ -24,6 +28,13 @@ export const PAGE_DOWNLOAD_UNAVAILABLE = "This page's download isn't available h
 export const LINK_CONFIRM = 'This page wants to open';
 /** Open link stays disabled this long after the address appears or changes, so a page cannot swap it under the click. */
 export const LINK_CONFIRM_ARM_MS = 750;
+/** A page's explicit save to the firm's settings (the Firm review flags page's `__commit__`) waits
+ * for the user's own press in the card: a firm-wide write is never relayed on the page's word. */
+export const FIRM_CONFIRM = "Save your firm's flags for all clients?";
+export const FIRM_COMMIT = '__commit__';
+// The save and its parts (`__commit__.2`, ...: a long save is sent in parts, all in one batch).
+const isCommit = (o: { key: string }) => o.key.startsWith(FIRM_COMMIT);
+let firmSeq = 0;   // the card's own number for each held confirmation
 export const notFoundLine = (name: string) => `Couldn't find ${name} among this task's files.`;
 
 /** Whether and how the card previews a delivered file: full screen, beside the task (hosts that offer full screen). */
@@ -50,7 +61,10 @@ export const NO_PREVIEW: PreviewGate = {
   },
 };
 
-type FrameNote = { kind: 'text'; text: string } | { kind: 'link'; url: string } | { kind: 'confirm'; url: string };
+type FrameNote = { kind: 'text'; text: string } | { kind: 'link'; url: string } | { kind: 'confirm'; url: string }
+  | { kind: 'firm'; seq: number };
+// `seq` is the card's own number for this confirmation; `id` is the page's, used only to reply.
+type Held = { w: Window; id: number; seq: number; req: NotesRequest };
 
 type Render = (n: number, c: HTMLCanvasElement, w: number) => Promise<{ missingImages: boolean } | void>;
 type Ready =
@@ -71,12 +85,30 @@ export function PreviewPane({ file, files = [], api, download, onClose }: { file
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [frameNote, setFrameNote] = useState<FrameNote | null>(null);
   const acting = useRef(false);
+  // A client dossier saves through the card (preview/notes.ts): the revision the card first saw,
+  // and whether the page was told a newer pass is ready.
+  const dossier = !!api.notes && isDossier(file.name);
+  const rev = useRef<{ seen: string | null; told: boolean }>({ seen: null, told: false });
+  const gate = useRef(rateGate());
+  // A firm-wide save the page asked for, held until the user confirms it in the card; `send` relays.
+  const held = useRef<Held | null>(null);
+  const relay = useRef<[(h: Held) => void, (h: Held) => void] | null>(null);   // [send, release]
+  // The press answers the confirmation it was shown for, by the card's own number (a page can
+  // reuse its ids): a newer request held since is not sent by a press on the older note's button.
+  const firmDecide = (yes: boolean, seq: number) => {
+    const h = held.current;
+    if (h?.seq !== seq) return;
+    held.current = null;
+    setFrameNote(null);
+    relay.current?.[yes ? 0 : 1](h);
+  };
   // Latest props for the listener, which is registered once per file.
   const ctx = useRef({ files, api, run: dl.run });
   ctx.current = { files, api, run: dl.run };
   useEffect(() => {
     const perform = async (m: FrameMessage) => {
       const { files: fs, api: a, run } = ctx.current;
+      if (held.current) { const h = held.current; held.current = null; release(h); }   // never left waiting
       setFrameNote(null);
       if (m.kind === 'file') {
         const hit = resolveSibling(file.path, m.href, fs);
@@ -91,9 +123,55 @@ export function PreviewPane({ file, files = [], api, download, onClose }: { file
         if (!ok) setFrameNote({ kind: 'text', text: PAGE_DOWNLOAD_UNAVAILABLE });
       }
     };
+    const sticky = () => (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive !== false;
+    const reply = (w: Window, id: number, r: NotesReply) => {
+      try { w.postMessage({ type: 'frontier:card', v: 1, kind: 'notes', id, status: r.status, json: r.json, after: r.after }, '*'); } catch { /* the frame is gone */ }
+    };
+    const send = (h: Held) => {
+      const notes = ctx.current.api.notes;
+      if (!notes) { reply(h.w, h.id, { status: 0, json: null, after: null, revision: null }); return; }
+      void notes(file.path, h.req).catch((): NotesReply => ({ status: 0, json: null, after: null, revision: null })).then((r) => {
+        reply(h.w, h.id, r);
+        const seen = rev.current;
+        if (r.revision && seen.seen === null) seen.seen = r.revision;
+        else if (r.revision && r.revision !== seen.seen && !seen.told) {
+          seen.told = true;   // a newer pass: the page says so, and its Reload refetches here
+          try { h.w.postMessage({ type: 'frontier:card', v: 1, kind: 'newer' }, '*'); } catch { /* gone */ }
+        }
+      });
+    };
+    // Not confirmed: the rest of the batch is saved as usual, the firm-wide save is not (with
+    // nothing else in it, the page gets the notes as they stand and keeps its changes unsaved).
+    const release = (h: Held) => {
+      const ops = (h.req.ops || []).filter((o) => !isCommit(o));
+      send({ ...h, req: ops.length ? { ...h.req, ops } : { method: 'GET', bid: h.req.bid } });
+    };
+    relay.current = [send, release];
     const onMessage = (e: MessageEvent) => {
       const f = frameRef.current;
       if (!f || e.source !== f.contentWindow) return;
+      const w = f.contentWindow;
+      const notes = ctx.current.api.notes;
+      if (dossier && notes && w) {
+        const nm = readNotesMessage(e.data);
+        if (nm) {
+          // A save needs the user to have used the page; a read does not (the page's own refresh).
+          if (nm.req.method === 'PATCH' && !sticky()) { reply(w, nm.id, { status: 0, json: null, after: null, revision: null }); return; }
+          if (!gate.current()) { reply(w, nm.id, { status: 429, json: null, after: '10', revision: null }); return; }
+          if (nm.req.method === 'PATCH' && (nm.req.ops || []).some(isCommit)) {
+            if (held.current) release(held.current);   // a newer press replaces one not confirmed
+            held.current = { w, id: nm.id, seq: ++firmSeq, req: nm.req };
+            setFrameNote({ kind: 'firm', seq: firmSeq });
+            return;
+          }
+          send({ w, id: nm.id, req: nm.req } as Held);
+          return;
+        }
+        if (isReload(e.data)) {
+          if (sticky()) { rev.current = { seen: null, told: false }; setAttempt((n) => n + 1); }
+          return;
+        }
+      }
       const m = readFrameMessage(e.data);
       if (!m || acting.current) return;
       // The frame's own gate is a courtesy, not a boundary: page script can post too.
@@ -102,11 +180,21 @@ export function PreviewPane({ file, files = [], api, download, onClose }: { file
       void perform(m).catch(() => {}).finally(() => { acting.current = false; });
     };
     window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  }, [file.path]);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      if (held.current) { const h = held.current; held.current = null; release(h); }
+    };
+  }, [file.path, dossier]);
+  // The card says hello to a dossier once its frame has loaded: the page then saves through it.
+  const onFrameLoad = () => {
+    const w = frameRef.current?.contentWindow;
+    if (!dossier || !w) return;
+    try { w.postMessage({ type: 'frontier:card', v: 1, kind: 'hello' }, '*'); } catch { /* gone */ }
+  };
   // Armed for one address only, so a swapped address renders disabled at once (no effect lag).
   const [armedUrl, setArmedUrl] = useState<string | null>(null);
-  const confirmUrl = frameNote && frameNote.kind === 'confirm' ? frameNote.url : null;
+  const confirmUrl = frameNote && frameNote.kind === 'confirm' ? frameNote.url
+    : frameNote && frameNote.kind === 'firm' ? '#' + frameNote.seq : null;
   const armed = confirmUrl !== null && armedUrl === confirmUrl;
   useEffect(() => {
     setArmedUrl(null);
@@ -173,6 +261,10 @@ export function PreviewPane({ file, files = [], api, download, onClose }: { file
         <div class="fc-pv-dl">
           {frameNote.kind === 'text'
             ? <p class="fc-dlnote" role="status"><span class="fc-muted">{frameNote.text}</span></p>
+            : frameNote.kind === 'firm'
+            ? <p class="fc-dlnote" role="status"><span class="fc-muted">{FIRM_CONFIRM}</span>{' '}
+                <button type="button" class="fc-toggle" disabled={!armed} aria-disabled={armed ? undefined : 'true'} onClick={() => { if (armed) firmDecide(true, frameNote.seq); }}>Save</button>{' '}
+                <button type="button" class="fc-toggle" onClick={() => firmDecide(false, frameNote.seq)}>Cancel</button></p>
             : frameNote.kind === 'confirm'
             ? <p class="fc-dlnote" role="status"><span class="fc-muted">{LINK_CONFIRM}</span> <code class="fc-pv-url">{frameNote.url}</code>{' '}
                 <button type="button" class="fc-toggle" disabled={!armed} aria-disabled={armed ? undefined : 'true'} onClick={() => void openConfirmed(frameNote.url)}>Open link</button>{' '}
@@ -185,7 +277,7 @@ export function PreviewPane({ file, files = [], api, download, onClose }: { file
           : st.s === 'too_large' ? <p class="fc-muted">This file is too large to preview (over 25 MB).</p>
           : st.s === 'none' ? <p class="fc-muted">No preview for this kind of file.</p>
           : st.s === 'failed' ? <p class="fc-err" role="alert">{st.message} <button type="button" class="fc-toggle" onClick={() => setAttempt((n) => n + 1)}>Retry</button></p>
-          : <Body v={st.v} name={file.name} frameRef={frameRef} />}
+          : <Body v={st.v} name={file.name} frameRef={frameRef} onFrameLoad={onFrameLoad} />}
       </div>
     </section>
   );
@@ -195,7 +287,7 @@ function freePdf(d: PdfDoc) {
   try { void Promise.resolve(d.destroy?.()).catch(() => {}); } catch { /* already gone */ }
 }
 
-function Body({ v, name, frameRef }: { v: Ready; name: string; frameRef: { current: HTMLIFrameElement | null } }) {
+function Body({ v, name, frameRef, onFrameLoad }: { v: Ready; name: string; frameRef: { current: HTMLIFrameElement | null }; onFrameLoad?: () => void }) {
   if (v.k === 'sheet') return <Sheets sheets={v.sheets} />;
   if (v.k === 'pdf') return <Pdf pages={v.pages} render={v.render} />;
   if (v.k === 'docx') return <div class="fc-pv-doc" dangerouslySetInnerHTML={{ __html: v.html }} />;
@@ -203,7 +295,7 @@ function Body({ v, name, frameRef }: { v: Ready; name: string; frameRef: { curre
   if (v.k === 'image') return <Img bytes={v.bytes} />;
   if (v.k === 'html') {
     return HTML_FRAME
-      ? <iframe ref={frameRef} class="fc-pv-frame" sandbox={FRAME_SANDBOX} srcdoc={framedHtml(v.text)} title={name} />
+      ? <iframe ref={frameRef} class="fc-pv-frame" sandbox={FRAME_SANDBOX} srcdoc={framedHtml(v.text)} title={name} onLoad={onFrameLoad} />
       : <><p class="fc-muted">Showing this page's source. Download it to open it in your browser.</p><pre class="fc-pv-text">{v.text}</pre></>;
   }
   return <pre class="fc-pv-text">{v.text}</pre>;

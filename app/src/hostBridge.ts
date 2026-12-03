@@ -1,10 +1,10 @@
 import { App } from '@modelcontextprotocol/ext-apps';
-import type { AnswerOutcome, Bridge, DeleteOutcome, HostInfo, LinkOutcome, ListOutcome } from './bridge';
+import type { AnswerOutcome, Bridge, DeleteOutcome, HostInfo, LinkOutcome, ListOutcome, NotesReply } from './bridge';
 import { parseAddFiles, type AddFilesPayload } from './upload/addFiles';
 import type { TicketResult } from './upload/transfer';
 import { parseList, type ListPayload } from './list';
 import { parsePayload, type TaskPayload } from './types';
-import { Acceptance, FileLink, NoticeClaim, PromptAccess, Ticket, ToolError, pick } from './wire';
+import { Acceptance, FileLink, NoticeClaim, PageNotes, PromptAccess, Ticket, ToolError, pick } from './wire';
 
 export const SEND_FAILED = "Couldn't send your answer. Try again, or reply in the chat.";
 export const LIST_FAILED = "Couldn't load your tasks. Try again, or ask in the chat.";
@@ -393,6 +393,28 @@ export function createHostBridge(
       if (!url) return { kind: 'failed', message: LINK_FAILED };
       const name = sc?.name?.trim() ? sc.name.trim().slice(0, 300) : 'download';
       return { kind: 'ok', url, name };
+    },
+    async pageNotes(taskId, path, req): Promise<NotesReply> {
+      const none: NotesReply = { status: 0, json: null, after: null, revision: null };
+      let r: Awaited<ReturnType<App['callServerTool']>> | undefined;
+      try {
+        r = await app.callServerTool({
+          name: 'frontier_page_notes',
+          arguments: req.method === 'PATCH'
+            ? { task_id: taskId, path, method: 'PATCH', bid: req.bid, batch: req.batch, ops: req.ops }
+            : { task_id: taskId, path, method: 'GET', bid: req.bid },
+        });
+      } catch {
+        return none;
+      }
+      if (r && r.isError && errorCode(r) === 'task_not_found') return { ...none, status: 404 };
+      if (!r || r.isError) return none;
+      const sc = pick(PageNotes, r.structuredContent);
+      if (!sc) return none;
+      const json = sc.code === 200 && sc.entries
+        ? { version: sc.version ?? 0, entries: sc.entries, build_current: sc.build_current === true,
+            ...(sc.firm ? { firm: sc.firm } : {}) } : null;
+      return { status: sc.code, json, after: sc.retry_after ?? null, revision: sc.revision ?? null };
     },
     async openLink(url): Promise<boolean> {
       if (!app.getHostCapabilities?.()?.openLinks || typeof app.openLink !== 'function') return false;

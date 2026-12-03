@@ -32,7 +32,6 @@ export function NoPlan({ payload: p }: { payload: TaskPayload }) {
           </div>
           {eta ? <div class="fc-mono fc-meter-eta fc-nowrap">{eta}</div> : null}
         </div>
-        <div class="fc-track" aria-hidden="true"><div class="fc-runner" /></div>
       </section>
       {done.length ? (
         <section class="fc-group" aria-label="Done so far">

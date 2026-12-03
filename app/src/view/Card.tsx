@@ -452,7 +452,10 @@ export function Card({
       <header class="fc-head">
         <Mark />
         <div class="fc-heading">
-          <div class="fc-title">{p.title || 'Frontier task'}</div>
+          <div class="fc-title">
+            {p.title || 'Frontier task'}
+            {p.status === 'running' || p.status === 'starting' ? <span class="fc-tspin" role="img" aria-label="Working" /> : null}
+          </div>
           <div class="fc-org">
             {p.org ? <span class="fc-org-name">{p.org}</span> : 'Parallel Frontier'}
             {followUp ? ` · Follow-up · turn ${p.turn}` : p.org ? ' · Parallel Frontier' : null}

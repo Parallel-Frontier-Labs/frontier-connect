@@ -92,4 +92,21 @@ describe('Markdown', () => {
     html(' _x'.repeat(6600) + ' _');
     expect(performance.now() - t0).toBeLessThan(100);
   });
+  it('renders a pipe table with its header, alignment and inline text', () => {
+    const c = html('Carryovers:\n\n| Item | 2024 | 2025 |\n|---|:---:|---:|\n| **Capital loss** | 3,000 | 1,200 |\n| Charity \\| cash | 0 | 500 |\n\nAfter.');
+    expect(c.textContent).not.toContain('|---');
+    const t = c.querySelector('.fc-md-table table')!;
+    expect(Array.from(t.querySelectorAll('th')).map((h) => h.textContent)).toEqual(['Item', '2024', '2025']);
+    const rows = Array.from(t.querySelectorAll('tbody tr')).map((r) => Array.from(r.querySelectorAll('td')).map((d) => d.textContent));
+    expect(rows).toEqual([['Capital loss', '3,000', '1,200'], ['Charity | cash', '0', '500']]);
+    expect(t.querySelector('td strong')!.textContent).toBe('Capital loss');
+    expect((t.querySelectorAll('th')[2] as HTMLElement).style.textAlign).toBe('right');
+    expect(Array.from(c.querySelectorAll('p')).map((p) => p.textContent)).toEqual(['Carryovers:', 'After.']);
+  });
+
+  it('keeps a pipe line with no delimiter row as plain text', () => {
+    const c = html('a | b\nc | d');
+    expect(c.querySelector('table')).toBeNull();
+    expect(c.textContent).toBe('a | b\nc | d');
+  });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { AnswerOutcome, Answers, Bridge, DeleteOutcome, DownloadOutcome, ListQuery, Stale } from './bridge';
+import type { AnswerOutcome, Answers, Bridge, DeleteOutcome, DownloadOutcome, ListQuery, NotesRequest, Stale } from './bridge';
 import { cardClass } from './format';
 import { Generations, type Guarded, type Tag } from './generation';
 import { createHostBridge, LINK_FAILED, LIST_FAILED, systemTheme } from './hostBridge';
@@ -418,6 +418,7 @@ export function Root({ makeBridge = () => createHostBridge(), fonts = null }: {
         load: loadViewer,
         openLink: (url) => withTimeout(b.openLink(url), OPEN_LINK_WAIT_MS).catch(() => false),
         saveBytes: (name, mime, base64) => (b.downloadFile ? b.downloadFile(name, mime, base64) : Promise.resolve(false)),
+        ...(b.pageNotes ? { notes: (path: string, req: NotesRequest) => b.pageNotes!(taskRef.current ?? '', path, req) } : {}),
       },
       safeArea: b.safeArea?.(),
     };
